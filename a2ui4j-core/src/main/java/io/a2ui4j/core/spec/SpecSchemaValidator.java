@@ -10,17 +10,17 @@ import io.a2ui4j.core.A2uiLimits;
 import io.a2ui4j.core.A2uiValidationException;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
-import com.networknt.schema.JsonSchema;
-import com.networknt.schema.JsonSchemaFactory;
-import com.networknt.schema.SchemaValidatorsConfig;
-import com.networknt.schema.SpecVersion;
-import com.networknt.schema.ValidationMessage;
+import com.networknt.schema.Error;
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaLocation;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SchemaRegistryConfig;
+import com.networknt.schema.SpecificationVersion;
 
 /**
  * 对 A2UI v1.0 线协议载荷执行官方 canonical schema 校验。
@@ -39,11 +39,11 @@ public final class SpecSchemaValidator {
     private static final Set<String> RENDERER_KEYS = Set.of(
             "action", "callAgentFunction", "rendererFunctionResponse", "error");
 
-    private final JsonSchema agentToRenderer;
-    private final JsonSchema rendererToAgent;
+    private final Schema agentToRenderer;
+    private final Schema rendererToAgent;
     private final A2uiLimits limits;
 
-    private SpecSchemaValidator(JsonSchema agentToRenderer, JsonSchema rendererToAgent, A2uiLimits limits) {
+    private SpecSchemaValidator(Schema agentToRenderer, Schema rendererToAgent, A2uiLimits limits) {
         this.agentToRenderer = agentToRenderer;
         this.rendererToAgent = rendererToAgent;
         this.limits = limits;
@@ -64,24 +64,27 @@ public final class SpecSchemaValidator {
      * 传入节点会被深拷贝，装配过程中的内存改写不影响调用方持有的文档。
      */
     public static SpecSchemaValidator bundled(JsonNode catalog, A2uiLimits limits) {
-        JsonSchemaFactory factory = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012);
-        // 可变配置（builder 产出的是不可变副本）；正则适配必须在工厂读取配置前设置
-        SchemaValidatorsConfig config = new SchemaValidatorsConfig();
-        config.setRegularExpressionFactory(new JavaCompatibleRegexFactory());
-        // 官方 runner（ajv + ajv-formats）把 format 当断言校验；2020-12 默认 format
-        // 仅是注解，须显式开启，否则 catalog 函数参数里的 "format": "uri" 等约束失效
-        config.setFormatAssertionsEnabled(true);
+        // 校验器配置为注册表级（registry-wide）：正则适配与 format 断言对所有
+        // 由该注册表产出的 schema 生效。
+        SchemaRegistryConfig config = SchemaRegistryConfig.builder()
+                .regularExpressionFactory(new JavaCompatibleRegexFactory())
+                // 官方 runner（ajv + ajv-formats）把 format 当断言校验；2020-12 默认 format
+                // 仅是注解，须显式开启，否则 catalog 函数参数里的 "format": "uri" 等约束失效
+                .formatAssertionsEnabled(true)
+                .build();
+        SchemaRegistry registry = SchemaRegistry.withDefaultDialect(
+                SpecificationVersion.DRAFT_2020_12, b -> b.schemaRegistryConfig(config));
         // 内联展开：catalog 的 $defs 并入 common_types，再并入各信封 schema，
         // 外部引用（"catalog.json#..." / "common_types.json#..."）统一改写为本地 "#"。
-        // 工厂拿到的是完全自包含的 schema——不依赖外部引用解析（无懒加载、无网络路径）。
+        // 注册表拿到的是完全自包含的 schema——不依赖外部引用解析（无懒加载、无网络路径）。
         // 磁盘上的 schema 文件保持逐字节不动，内联只发生在内存副本上。
-        JsonSchema agent = selfContainedSchema(factory, config, "agent_to_renderer.json", catalog.deepCopy());
-        JsonSchema renderer = selfContainedSchema(factory, config, "renderer_to_agent.json", catalog.deepCopy());
+        Schema agent = selfContainedSchema(registry, "agent_to_renderer.json", catalog.deepCopy());
+        Schema renderer = selfContainedSchema(registry, "renderer_to_agent.json", catalog.deepCopy());
         return new SpecSchemaValidator(agent, renderer, limits);
     }
 
     /** 组装一份自包含的信封 schema：$defs 合并（catalog → common → 信封）+ 外部引用内联。 */
-    private static JsonSchema selfContainedSchema(JsonSchemaFactory factory, SchemaValidatorsConfig config,
+    private static Schema selfContainedSchema(SchemaRegistry registry,
             String envelopeFile, JsonNode catalog) {
         JsonNode common = loadResource("/spec/v1_0/json/common_types.json");
         JsonNode envelope = loadResource("/spec/v1_0/json/" + envelopeFile);
@@ -98,7 +101,7 @@ public final class SpecSchemaValidator {
         mergeRootSection(catalog, "functions", (ObjectNode) envelope);
         inlineExternalRefs(envelope);
         DiscriminatorChainRewriter.rewrite(envelope);
-        return factory.getSchema(URI.create(BASE + envelopeFile), envelope, config);
+        return registry.getSchema(SchemaLocation.of(BASE + envelopeFile), envelope);
     }
 
     /** 确保节点有可写的 $defs 对象；缺失时在内存副本上补建（磁盘文件不动）。 */
@@ -196,13 +199,13 @@ public final class SpecSchemaValidator {
         return validateWith(rendererToAgent, envelope);
     }
 
-    private List<ValidationIssue> validateWith(JsonSchema schema, JsonNode envelope) {
-        Set<ValidationMessage> errors = schema.validate(envelope);
+    private List<ValidationIssue> validateWith(Schema schema, JsonNode envelope) {
+        List<Error> errors = schema.validate(envelope);
         List<ValidationIssue> issues = new ArrayList<>();
-        for (ValidationMessage error : errors) {
+        for (Error error : errors) {
             issues.add(new ValidationIssue(
                     error.getInstanceLocation().toString(),
-                    error.getError(),
+                    error.getMessage(),
                     error.getSchemaLocation().toString()));
         }
         issues.sort(Comparator.comparing(ValidationIssue::instancePath));
@@ -239,7 +242,7 @@ public final class SpecSchemaValidator {
         }
     }
 
-    private JsonSchema selectSchema(JsonNode envelope) {
+    private Schema selectSchema(JsonNode envelope) {
         List<String> names = new ArrayList<>();
         envelope.fieldNames().forEachRemaining(names::add);
         String bodyKey = names.stream().filter(n -> !n.equals("version")).findFirst().orElse(null);

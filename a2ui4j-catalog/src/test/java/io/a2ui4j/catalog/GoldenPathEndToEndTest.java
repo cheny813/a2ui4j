@@ -6,11 +6,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.networknt.schema.JsonSchema;
-import com.networknt.schema.JsonSchemaFactory;
-import com.networknt.schema.SchemaValidatorsConfig;
-import com.networknt.schema.SpecVersion;
-import com.networknt.schema.ValidationMessage;
+import com.networknt.schema.Error;
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SchemaRegistryConfig;
+import com.networknt.schema.SpecificationVersion;
 import io.a2ui4j.core.A2uiValidationException;
 import io.a2ui4j.core.codec.A2uiCodec;
 import io.a2ui4j.core.dispatch.InboundDispatcher;
@@ -183,12 +183,13 @@ class GoldenPathEndToEndTest {
         assertThat(elapsedMs).as("nested function-call validation elapsed ms").isLessThan(2000);
     }
 
-    private static Set<ValidationMessage> validate(JsonNode generatedSchema, String operations) {
+    private static List<Error> validate(JsonNode generatedSchema, String operations) {
         try {
-            SchemaValidatorsConfig config = new SchemaValidatorsConfig();
-            config.setRegularExpressionFactory(new JavaCompatibleRegexFactory());
-            JsonSchema schema = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012)
-                    .getSchema(generatedSchema, config);
+            SchemaRegistryConfig config = SchemaRegistryConfig.builder()
+                    .regularExpressionFactory(new JavaCompatibleRegexFactory())
+                    .build();
+            Schema schema = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12,
+                    b -> b.schemaRegistryConfig(config)).getSchema(generatedSchema);
             return schema.validate(MAPPER.readTree(operations));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);

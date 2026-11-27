@@ -23,7 +23,10 @@
     <maven.compiler.release>17</maven.compiler.release>
 
     <jackson.version>2.18.2</jackson.version>
-    <json-schema-validator.version>1.5.9</json-schema-validator.version>
+    <!-- JSON Schema 实现：networknt 2.x（SchemaRegistry/SpecificationVersion 体系）。
+         必须与宿主运行时同源——AgentScope-Java 框架 ToolValidator 依赖 2.0+ 的
+         SpecificationVersion 类，1.5.x 无此类；二者不可能共存于同一 classpath。 -->
+    <json-schema-validator.version>2.0.0</json-schema-validator.version>
     <slf4j.version>2.0.17</slf4j.version>
     <junit.version>5.11.4</junit.version>
     <assertj.version>3.27.4</assertj.version>

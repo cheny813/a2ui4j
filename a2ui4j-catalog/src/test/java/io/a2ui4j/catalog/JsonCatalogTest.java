@@ -106,8 +106,9 @@ class JsonCatalogTest {
                 () -> JsonCatalog.load(broken), A2uiCatalogException.class);
 
         assertThat(e.code()).isEqualTo("CATALOG_ERROR");
+        // networknt 2.x 的实例路径为 JSON Pointer 形式（1.x 是 "$.components.Text"）
         assertThat(e.issues()).anySatisfy(issue ->
-                assertThat(issue.instancePath()).contains("$.components.Text"));
+                assertThat(issue.instancePath()).contains("/components/Text"));
     }
 
     @Test

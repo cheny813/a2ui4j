@@ -4,11 +4,11 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.networknt.schema.JsonSchema;
-import com.networknt.schema.JsonSchemaFactory;
-import com.networknt.schema.SchemaValidatorsConfig;
-import com.networknt.schema.SpecVersion;
-import com.networknt.schema.ValidationMessage;
+import com.networknt.schema.Error;
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SchemaRegistryConfig;
+import com.networknt.schema.SpecificationVersion;
 import io.a2ui4j.core.spec.JavaCompatibleRegexFactory;
 import io.a2ui4j.core.spec.ValidationIssue;
 import java.io.IOException;
@@ -43,7 +43,7 @@ public final class JsonCatalog implements CatalogApi {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private static final JsonSchema DEFINITION_SCHEMA = buildDefinitionSchema();
+    private static final Schema DEFINITION_SCHEMA = buildDefinitionSchema();
 
     private final JsonNode document;
     private final Map<String, JsonNode> components;
@@ -80,9 +80,9 @@ public final class JsonCatalog implements CatalogApi {
     }
 
     private static List<ValidationIssue> validate(JsonNode document) {
-        Set<ValidationMessage> errors = DEFINITION_SCHEMA.validate(document);
+        List<Error> errors = DEFINITION_SCHEMA.validate(document);
         List<ValidationIssue> issues = new ArrayList<>();
-        for (ValidationMessage error : errors) {
+        for (Error error : errors) {
             issues.add(new ValidationIssue(
                     error.getInstanceLocation().toString(),
                     error.getMessage(),
@@ -105,7 +105,7 @@ public final class JsonCatalog implements CatalogApi {
      * 约束 anyComponent/anyFunction 必须是合法 JSON Schema）交由校验器按内置
      * 元模式解析。
      */
-    private static JsonSchema buildDefinitionSchema() {
+    private static Schema buildDefinitionSchema() {
         JsonNode definition = readResource("/spec/v1_0/json/catalog_definition.json");
         JsonNode common = readResource("/spec/v1_0/json/common_types.json");
         if (!(definition.get("$defs") instanceof ObjectNode defs)) {
@@ -122,10 +122,11 @@ public final class JsonCatalog implements CatalogApi {
             defs.set(entry.getKey(), entry.getValue());
         });
         inlineExternalRefs(definition);
-        SchemaValidatorsConfig config = new SchemaValidatorsConfig();
-        config.setRegularExpressionFactory(new JavaCompatibleRegexFactory());
-        return JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012)
-                .getSchema(definition, config);
+        SchemaRegistryConfig config = SchemaRegistryConfig.builder()
+                .regularExpressionFactory(new JavaCompatibleRegexFactory())
+                .build();
+        return SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12,
+                b -> b.schemaRegistryConfig(config)).getSchema(definition);
     }
 
     /** 把 "common_types.json#..." 形式的外部引用改写为文档内引用 "#..."。 */

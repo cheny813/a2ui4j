@@ -4,10 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.networknt.schema.JsonSchema;
-import com.networknt.schema.JsonSchemaFactory;
-import com.networknt.schema.SchemaValidatorsConfig;
-import com.networknt.schema.SpecVersion;
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SchemaRegistryConfig;
+import com.networknt.schema.SpecificationVersion;
 import io.a2ui4j.core.spec.DiscriminatorChainRewriter;
 import io.a2ui4j.core.spec.JavaCompatibleRegexFactory;
 import java.io.IOException;
@@ -86,10 +86,11 @@ public final class CatalogToJsonSchema {
         DiscriminatorChainRewriter.rewrite(root);
 
         // fail fast：结构问题（引用悬空、非法正则）在生成期暴露，而非宿主首次校验时
-        SchemaValidatorsConfig config = new SchemaValidatorsConfig();
-        config.setRegularExpressionFactory(new JavaCompatibleRegexFactory());
-        JsonSchema compiled = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012)
-                .getSchema(root, config);
+        SchemaRegistryConfig config = SchemaRegistryConfig.builder()
+                .regularExpressionFactory(new JavaCompatibleRegexFactory())
+                .build();
+        Schema compiled = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12,
+                b -> b.schemaRegistryConfig(config)).getSchema(root);
         return compiled.getSchemaNode();
     }
 
